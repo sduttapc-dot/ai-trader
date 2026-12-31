@@ -65,3 +65,72 @@ def fetch_angel_candles(smart_api, exchange, symbol_token, interval="FIVE_MINUTE
         return df
     except Exception:
         return pd.DataFrame()
+        import requests
+from datetime import datetime, timedelta
+import pandas as pd
+
+# Cached scrip master so app doesn't slow down
+_SCRIP_MASTER = None
+
+def get_scrip_master():
+    global _SCRIP_MASTER
+    if _SCRIP_MASTER is None:
+        url = "https://margincalculator.angelbroking.com/OpenAPI_File/files/OpenAPIScripMaster.json"
+        _SCRIP_MASTER = requests.get(url, timeout=15).json()
+    return _SCRIP_MASTER
+
+def get_mcx_front_month_token(symbol_name="CRUDEOILM"):
+    """
+    symbol_name: "CRUDEOILM" (Crude Oil Mini) or "NATURALGAS" (Natural Gas)
+    Returns nearest future contract (token, tradingsymbol)
+    """
+    data = get_scrip_master()
+    now = datetime.now()
+    candidates = []
+
+    for item in data:
+        if (
+            item.get("exch_seg") == "MCX"
+            and item.get("instrumenttype") == "FUTCOM"
+            and item.get("name") == symbol_name
+        ):
+            try:
+                exp_date = datetime.strptime(item["expiry"], "%d%b%Y")
+                if exp_date >= now - timedelta(days=1):
+                    candidates.append((exp_date, item["token"], item["symbol"]))
+            except Exception:
+                continue
+
+    if not candidates:
+        return None, None
+
+    candidates.sort(key=lambda x: x[0])
+    return candidates[0][1], candidates[0][2]  # (token, trading_symbol)
+
+def get_mcx_candles(smart_api, symbol_name="CRUDEOILM", interval="FIVE_MINUTE", days=5):
+    """
+    interval: "FIVE_MINUTE", "FIFTEEN_MINUTE", "ONE_HOUR"
+    Returns DataFrame with Open, High, Low, Close, Volume
+    """
+    token, tradingsymbol = get_mcx_front_month_token(symbol_name)
+    if not token:
+        return pd.DataFrame(), None
+
+    to_date = datetime.now()
+    from_date = to_date - timedelta(days=days)
+
+    params = {
+        "exchange": "MCX",
+        "symboltoken": token,
+        "interval": interval,
+        "fromdate": from_date.strftime("%Y-%m-%d %H:%M"),
+        "todate": to_date.strftime("%Y-%m-%d %H:%M"),
+    }
+
+    res = smart_api.getCandleData(params)
+    if not res or not res.get("status") or not res.get("data"):
+        return pd.DataFrame(), tradingsymbol
+
+    df = pd.DataFrame(res["data"], columns=["timestamp", "Open", "High", "Low", "Close", "Volume"])
+    df["timestamp"] = pd.to_datetime(df["timestamp"])
+    return df, tradingsymbol
