@@ -1,0 +1,10 @@
+streamlit
+pandas
+yfinance
+python-dotenv
+streamlit-autorefresh
+google-generativeai
+smartapi-python
+pyotp
+logzero
+websocket-client
