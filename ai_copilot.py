@@ -142,5 +142,135 @@ with tab_live:
                 },
             )
         )
-        fig.update_layout(height=270, margin=dict(l=20, r=20, t=45, b=
-                                                  
+        fig.update_layout(height=270, margin=dict(l=20, r=20, t=45, b=10))
+        st.plotly_chart(fig, use_container_width=True)
+
+    with m2:
+        st.subheader("🎯 Final Combined Alert")
+        pb = data["pullback"]
+        if pb["status"] == "PULLBACK READY":
+            st.success(f"**{pb['badge']}**\n\n{pb['reason']}")
+        elif pb["status"] in ("FALLING", "TRAP WARNING"):
+            st.error(f"**{pb['badge']}**\n\n{pb['reason']}")
+        elif pb["status"] == "OVEREXTENDED":
+            st.warning(f"**{pb['badge']}**\n\n{pb['reason']}")
+        else:
+            st.info(f"**{pb['badge']}**\n\n{pb['reason']}")
+
+        p1, p2, p3 = st.columns(3)
+        p1.metric("Current Price", f"₹{data['m5']['price']}")
+        p2.metric("Ideal Zone Low", f"₹{pb['zone_low']}")
+        p3.metric("Ideal Zone High", f"₹{pb['zone_high']}")
+
+    st.divider()
+    sr = data["sr"]
+    st.subheader("🧱 Live Support & Resistance (15M Swing Levels)")
+    s1, s2, s3, s4 = st.columns(4)
+    s1.metric("🔴 R2", f"₹{sr['r2']}")
+    s2.metric("🟠 R1", f"₹{sr['r1']}")
+    s3.metric("🟢 S1", f"₹{sr['s1']}")
+    s4.metric("🔵 S2", f"₹{sr['s2']}")
+
+with tab_smc:
+    st.subheader("🦈 Smart Money (Big Player) Entry / Exit Radar")
+    smc = data["smc"]
+    if smc["bias"] == "BULLISH":
+        st.success(f"**{smc['signal']}**\n\n{smc['alert']}")
+    elif smc["bias"] == "BEARISH":
+        st.error(f"**{smc['signal']}**\n\n{smc['alert']}")
+    else:
+        st.info(f"**{smc['signal']}**\n\n{smc['alert']}")
+
+    sm1, sm2, sm3 = st.columns(3)
+    sm1.metric("5M Volume Spike", f"{smc['vol_spike']}x")
+    sm2.metric("Order Block Low", f"₹{smc['ob_low']}")
+    sm3.metric("Order Block High", f"₹{smc['ob_high']}")
+
+    st.divider()
+    st.subheader("🔥 Call Writer vs Put Writer OI Battle")
+    oi = data["oi"]
+    if oi["available"]:
+        o1, o2, o3 = st.columns(3)
+        o1.metric("Live PCR", oi["pcr"])
+        o2.metric("Total Call OI", f"{oi['ce_oi']:,}")
+        o3.metric("Total Put OI", f"{oi['pe_oi']:,}")
+        st.dataframe(pd.DataFrame(oi["strikes"]), use_container_width=True)
+    else:
+        st.warning(oi["alert"])
+
+with tab_news:
+    st.subheader(f"📰 লাইভ বাংলা মার্কেট নিউজ ও ইম্প্যাক্ট — {selected_asset}")
+    if news_data["ok"] and news_data["items"]:
+        n1, n2, n3 = st.columns(3)
+        n1.metric("Overall News Bias", news_data["bias"])
+        n2.metric("High-Impact News", news_data["high_impact_count"])
+        n3.metric("Last Updated", news_data.get("updated_at", ""))
+
+        st.info(news_data["summary"])
+        st.divider()
+
+        for item in news_data["items"]:
+            st.markdown(f"**{item['impact']} | {item['sentiment']}**")
+            st.markdown(f"[{item['title']}]({item['link']})")
+            if item["pub_date"]:
+                st.caption(f"🕒 {item['pub_date']}")
+            st.markdown("---")
+    else:
+        st.warning(news_data["summary"])
+
+with tab_journal:
+    st.subheader("📓 Add Trade Note & Lesson")
+    j_df = load_journal()
+    with st.form("journal_form", clear_on_submit=True):
+        c1, c2, c3 = st.columns(3)
+        j_inst = c1.text_input("Instrument", value="CRUDEOILM 7600 CE")
+        j_side = c2.selectbox("Side", ["BUY", "SELL"])
+        j_qty = c3.number_input("Qty / Lot Size", min_value=1, value=10)
+        c4, c5, c6 = st.columns(3)
+        j_entry = c4.number_input("Entry Price (₹)", min_value=0.0, value=281.70, step=0.1)
+        j_exit = c5.number_input("Exit Price (₹)", min_value=0.0, value=272.90, step=0.1)
+        j_tag = c6.selectbox(
+            "Mistake / Setup Tag",
+            [
+                "Followed Rules (Good)",
+                "Traded During High-Impact News",
+                "Entered Against Smart Money",
+                "Red Candle Entry",
+                "OI Trap Ignored",
+                "FOMO Top/Bottom",
+                "Normal SL Hit",
+            ],
+        )
+        j_note = st.text_area("Tomar Note")
+        if st.form_submit_button("💾 Save Trade", use_container_width=True):
+            pnl = (j_exit - j_entry) * j_qty if j_side == "BUY" else (j_entry - j_exit) * j_qty
+            res = "WIN" if pnl > 0 else ("LOSS" if pnl < 0 else "BREAKEVEN")
+            new_row = pd.DataFrame(
+                [
+                    {
+                        "Date_Time": datetime.now().strftime("%Y-%m-%d %H:%M"),
+                        "Instrument": j_inst,
+                        "Side": j_side,
+                        "Qty_LotSize": j_qty,
+                        "Entry": round(j_entry, 2),
+                        "Exit": round(j_exit, 2),
+                        "PnL_INR": round(pnl, 2),
+                        "Result": res,
+                        "Mistake_Tag": j_tag,
+                        "Note": j_note,
+                    }
+                ]
+            )
+            j_df = pd.concat([new_row, j_df], ignore_index=True)
+            save_journal(j_df)
+            st.success(f"Saved! P&L: ₹{pnl:,.2f} ({res})")
+
+    if not j_df.empty:
+        st.dataframe(j_df, use_container_width=True)
+        st.download_button(
+            "⬇️ Download Journal CSV",
+            data=j_df.to_csv(index=False).encode("utf-8"),
+            file_name="subhajit_trade_journal.csv",
+            mime="text/csv",
+        )
+        
