@@ -13,7 +13,8 @@ st.set_page_config(
     layout="wide",
 )
 
-st_autorefresh(interval=60 * 1000, key="auto_refresh")
+# 3-minute auto-refresh (fast & light on Streamlit Cloud)
+st_autorefresh(interval=180 * 1000, key="auto_refresh")
 
 JOURNAL_FILE = "trade_journal.csv"
 
@@ -42,9 +43,13 @@ def save_journal(df):
 def init_angel():
     return angel_login()
 
-@st.cache_data(ttl=300)
+@st.cache_data(ttl=300, show_spinner=False)
 def get_cached_news(asset_name):
     return fetch_market_news(asset_name, max_items=6)
+
+@st.cache_data(ttl=60, show_spinner=False)
+def get_cached_mtf(_smart_api, asset_name):
+    return fetch_mtf_bundle(_smart_api, asset_name)
 
 smart_api, status_msg = init_angel()
 
@@ -82,7 +87,7 @@ st.title("Auto Live MTF AI Trading Co-Pilot (v7)")
 st.caption("MTF • Smart Money • Price Action • Option Chain OI • বাংলা মার্কেট নিউজ • Trade Journal")
 
 with st.spinner("Live MTF, Smart Money, OI & বাংলা নিউজ load hochhe..."):
-    data = fetch_mtf_bundle(smart_api, selected_asset)
+    data = get_cached_mtf(smart_api, selected_asset)
     news_data = get_cached_news(selected_asset)
 
 # ---- TOP HIGH-IMPACT NEWS ALERT BANNER ----
