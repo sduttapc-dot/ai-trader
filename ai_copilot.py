@@ -3,24 +3,21 @@ from streamlit_autorefresh import st_autorefresh
 import plotly.graph_objects as go
 from angel_feed import angel_login, fetch_mtf_bundle
 
-# Wide layout & title
 st.set_page_config(
     page_title="Auto Live MTF AI Trading Co-Pilot",
     page_icon="📈",
     layout="wide",
 )
 
-# Proti 60 second-e auto refresh
 st_autorefresh(interval=60 * 1000, key="auto_refresh")
 
-# ---- ANGEL ONE LOGIN (Cached) ----
 @st.cache_resource(ttl=3600)
 def init_angel():
     return angel_login()
 
 smart_api, status_msg = init_angel()
 
-# ---- LEFT SIDEBAR (Ager Moton!) ----
+# ---- LEFT SIDEBAR ----
 with st.sidebar:
     st.markdown("### 📈 Select Market / Segment")
     selected_asset = st.selectbox(
@@ -45,37 +42,25 @@ with st.sidebar:
     st.divider()
 
     st.markdown("### 🛡️ Fixed 10-Point Risk Settings")
-    capital = st.number_input(
-        "Total Capital (₹)", min_value=1000, value=15000, step=1000
-    )
-    risk_pct = st.slider(
-        "Per-Trade Risk Limit (%)", min_value=0.25, max_value=5.0, value=0.75, step=0.25
-    )
-    sl_points = 10
+    capital = st.number_input("Total Capital (₹)", min_value=1000, value=15000, step=1000)
+    risk_pct = st.slider("Per-Trade Risk Limit (%)", min_value=0.25, max_value=5.0, value=0.75, step=0.25)
     max_risk_amt = capital * (risk_pct / 100)
-    st.caption(f"Fixed Stop-Loss: **{sl_points} Points**")
+    st.caption("Fixed Stop-Loss: **10 Points**")
     st.caption(f"Max Risk / Trade: **₹{max_risk_amt:,.2f}**")
 
-# Stop if Angel One is not connected
 if smart_api is None:
     st.error(f"Angel One connection error: {status_msg}")
     st.stop()
 
-# ---- FETCH LIVE DATA ----
-with st.spinner("Live MTF data load hochhe..."):
+with st.spinner("Live MTF, Pullback & S/R data load hochhe..."):
     data = fetch_mtf_bundle(smart_api, selected_asset)
 
-# ---- HEADER ----
 st.title("Auto Live MTF AI Trading Co-Pilot")
-st.caption(
-    "Multi-Timeframe Confirmation • Auto EMA/RSI/VWAP • Fixed 10-Point SL • Indian MCX (₹) + F&O"
-)
+st.caption("MTF Trend • Pullback Indicator • Live Support/Resistance • Fixed 10-Point SL • Indian MCX (₹)")
 
-# ---- MOMENTUM / SIGNAL METER CALCULATION (0 - 100) ----
 def calculate_meter_score(mtf_data):
     score = 50.0
-    weights = {"m5": 20, "m15": 15, "h1": 15}
-    for key, w in weights.items():
+    for key, w in [("m5", 20), ("m15", 15), ("h1", 15)]:
         t = mtf_data[key]["trend"]
         if t == "BULLISH":
             score += w
@@ -85,9 +70,8 @@ def calculate_meter_score(mtf_data):
 
 meter_score = calculate_meter_score(data)
 
-# ---- MAIN STATUS: 3 COLUMNS SIDE-BY-SIDE ----
+# ---- 3-COLUMN MTF STATUS ----
 st.subheader(f"📊 Multi-Timeframe Live Status — {data['label']}")
-
 col1, col2, col3 = st.columns(3)
 
 for col, title, info in [
@@ -107,8 +91,8 @@ for col, title, info in [
 
 st.divider()
 
-# ---- METER + SIGNAL SECTION (HOT LOOK!) ----
-m_col1, m_col2 = st.columns([1.1, 1.3])
+# ---- METER + PULLBACK INDICATOR ----
+m_col1, m_col2 = st.columns([1.05, 1.35])
 
 with m_col1:
     fig = go.Figure(
@@ -121,11 +105,11 @@ with m_col1:
                 "axis": {"range": [0, 100], "tickwidth": 1},
                 "bar": {"color": "#111827", "thickness": 0.28},
                 "steps": [
-                    {"range": [0, 25], "color": "#ef4444"},    # Strong Sell
-                    {"range": [25, 45], "color": "#f97316"},   # Sell
-                    {"range": [45, 55], "color": "#facc15"},   # Neutral / Wait
-                    {"range": [55, 75], "color": "#84cc16"},   # Buy
-                    {"range": [75, 100], "color": "#22c55e"},  # Strong Buy
+                    {"range": [0, 25], "color": "#ef4444"},
+                    {"range": [25, 45], "color": "#f97316"},
+                    {"range": [45, 55], "color": "#facc15"},
+                    {"range": [55, 75], "color": "#84cc16"},
+                    {"range": [75, 100], "color": "#22c55e"},
                 ],
                 "threshold": {
                     "line": {"color": "black", "width": 3},
@@ -139,26 +123,35 @@ with m_col1:
     st.plotly_chart(fig, use_container_width=True)
 
 with m_col2:
-    st.subheader("🎯 Perfect Entry Confirmation Signal")
-    trends = [data["m5"]["trend"], data["m15"]["trend"], data["h1"]["trend"]]
-
-    if all(t == "BULLISH" for t in trends):
-        st.success(
-            "🟢 **STRONG BUY BIAS:** 5M, 15M ar 1H tinte-i ekshathe **BULLISH** aligned! Fixed 10-point SL diye pullback entry dekhte paro."
-        )
-    elif all(t == "BEARISH" for t in trends):
-        st.error(
-            "🔴 **STRONG SELL BIAS:** 5M, 15M ar 1H tinte-i ekshathe **BEARISH** aligned! Fixed 10-point SL diye pullback entry dekhte paro."
-        )
+    st.subheader("🎯 Pullback Entry Indicator (5M EMA 9 / 21)")
+    pb = data["pullback"]
+    if pb["status"] == "PULLBACK READY":
+        st.success(f"**{pb['badge']}**\n\n{pb['reason']}")
+    elif pb["status"] == "OVEREXTENDED":
+        st.warning(f"**{pb['badge']}**\n\n{pb['reason']}")
     else:
-        st.info(
-            "🟡 **WAIT / NO CLEAR SETUP:** Tinte timeframe ekshathe aligned noy (sideways/mixed). Capital bachan ar perfect alignment-er wait korun."
-        )
+        st.info(f"**{pb['badge']}**\n\n{pb['reason']}")
 
-    st.markdown("#### 🕒 First Candle (9:15 – 9:30 AM) Opening Range")
-    if data["orb_high"] is not None and data["orb_low"] is not None:
-        o1, o2 = st.columns(2)
-        o1.metric("ORB High", f"₹{data['orb_high']}")
-        o2.metric("ORB Low", f"₹{data['orb_low']}")
-    else:
-        st.info("ORB High/Low data ei somoy available nei.")
+    p1, p2, p3 = st.columns(3)
+    p1.metric("Current Price", f"₹{data['m5']['price']}")
+    p2.metric("Ideal Zone Low", f"₹{pb['zone_low']}")
+    p3.metric("Ideal Zone High", f"₹{pb['zone_high']}")
+
+st.divider()
+
+# ---- SUPPORT & RESISTANCE + ORB ----
+st.subheader("🧱 Live Support & Resistance (15M Swing Levels)")
+sr = data["sr"]
+s1, s2, s3, s4 = st.columns(4)
+s1.metric("🔴 Resistance 2 (R2)", f"₹{sr['r2']}")
+s2.metric("🟠 Resistance 1 (R1)", f"₹{sr['r1']}")
+s3.metric("🟢 Support 1 (S1)", f"₹{sr['s1']}")
+s4.metric("🔵 Support 2 (S2)", f"₹{sr['s2']}")
+
+st.markdown("#### 🕒 First Candle (9:15 – 9:30 AM) Opening Range")
+if data["orb_high"] is not None and data["orb_low"] is not None:
+    o1, o2 = st.columns(2)
+    o1.metric("ORB High", f"₹{data['orb_high']}")
+    o2.metric("ORB Low", f"₹{data['orb_low']}")
+else:
+    st.info("ORB High/Low data ei somoy available nei.")
