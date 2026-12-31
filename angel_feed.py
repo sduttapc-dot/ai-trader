@@ -1,4 +1,4 @@
-# v3 - Added Pullback Indicator & Support/Resistance
+# v4 - Added Confirmation Candle Check (Falling Knife Guard) + Pullback + S/R
 import os
 import requests
 import pyotp
@@ -117,6 +117,7 @@ def analyze_timeframe(df):
             "vwap": 0.0,
             "ema9": 0.0,
             "ema21": 0.0,
+            "last_candle": "NEUTRAL",
         }
 
     close = df["Close"]
@@ -140,6 +141,8 @@ def analyze_timeframe(df):
     vol_ratio = volume.iloc[-1] / avg_vol if avg_vol > 0 else 1.0
 
     price = float(close.iloc[-1])
+    last_open = float(df["Open"].iloc[-1])
+    last_candle = "GREEN" if price > last_open else ("RED" if price < last_open else "DOJI")
 
     if price > vwap and ema9 >= ema21 and rsi >= 52:
         trend, color = "BULLISH", "🟢"
@@ -157,11 +160,11 @@ def analyze_timeframe(df):
         "vwap": round(float(vwap), 2),
         "ema9": round(float(ema9), 2),
         "ema21": round(float(ema21), 2),
+        "last_candle": last_candle,
     }
 
 
 def calculate_support_resistance(df_15m):
-    """15M chart theke swing-based Support (S1, S2) ar Resistance (R1, R2) ber kore."""
     if df_15m is None or df_15m.empty or len(df_15m) < 20:
         return {"r1": 0.0, "r2": 0.0, "s1": 0.0, "s2": 0.0}
 
@@ -178,7 +181,6 @@ def calculate_support_resistance(df_15m):
         if lows[i] == min(lows[i - 2 : i + 3]):
             swing_lows.append(float(lows[i]))
 
-    # Current price-er oporer resistance ar nicher support
     res_above = sorted([h for h in swing_highs if h >= curr_price])
     sup_below = sorted([l for l in swing_lows if l <= curr_price], reverse=True)
 
@@ -197,12 +199,13 @@ def calculate_support_resistance(df_15m):
 
 
 def evaluate_pullback(m5, m15, h1, sr):
-    """Pullback entry-r alada indicator: safe zone, overextended, naki wait."""
     price = m5["price"]
     ema9 = m5["ema9"]
     ema21 = m5["ema21"]
     rsi5 = m5["rsi"]
     rsi15 = m15["rsi"]
+    candle5 = m5["last_candle"]
+    vol5 = m5["vol_ratio"]
 
     if price == 0 or ema21 == 0:
         return {
@@ -218,53 +221,70 @@ def evaluate_pullback(m5, m15, h1, sr):
     all_bear = m5["trend"] == "BEARISH" and m15["trend"] == "BEARISH" and h1["trend"] == "BEARISH"
 
     if all_bull:
-        if rsi5 >= 70 or rsi15 >= 75:
+        # FALLING KNIFE GUARD (Loss protection!)
+        if candle5 == "RED" or rsi5 < 50:
             return {
-                "status": "OVEREXTENDED",
-                "badge": "🟠 DON'T CHASE (OVERBOUGHT)",
-                "reason": f"Price onekta upore dour mereche (5M RSI: {rsi5}, 15M RSI: {rsi15}). Ekhon BUY na kore EMA 9/21-er kache pullback asar wait koro.",
+                "status": "FALLING",
+                "badge": "🔴 DON'T ENTER (FALLING CANDLE / WEAK RSI)",
+                "reason": f"Trend Bullish holeo 5M candle ekhon {candle5} ar RSI {rsi5}—mane short-term buyers nei! Lal candle-e entry nile SL kete jete pare. Ekta strong GREEN candle close hobar wait koro.",
                 "zone_low": round(min(ema9, ema21), 2),
                 "zone_high": round(max(ema9, ema21), 2),
             }
-        elif dist_ema21_pct <= 0.35 and 45 <= rsi5 <= 65:
+        elif rsi5 >= 70 or rsi15 >= 75:
+            return {
+                "status": "OVEREXTENDED",
+                "badge": "🟠 DON'T CHASE (OVERBOUGHT)",
+                "reason": f"Price onekta upore dour mereche (5M RSI: {rsi5}, 15M RSI: {rsi15}). Top-e BUY koro na, pullback-er wait koro.",
+                "zone_low": round(min(ema9, ema21), 2),
+                "zone_high": round(max(ema9, ema21), 2),
+            }
+        elif dist_ema21_pct <= 0.35 and candle5 == "GREEN" and 50 <= rsi5 <= 65 and vol5 >= 0.8:
             return {
                 "status": "PULLBACK READY",
-                "badge": "🟢 SAFE PULLBACK ZONE (BUY)",
-                "reason": f"Trend Bullish ar price EMA 9/21-er kache thanda hoye eseche (5M RSI: {rsi5}). Green confirmation candle + volume dekhle 10-pt SL diye entry nite paro.",
+                "badge": "🟢 CONFIRMED PULLBACK BUY",
+                "reason": f"5M Green candle confirmed + RSI {rsi5} + Vol {vol5}x + EMA 9/21 support! Fixed 10-pt SL (niche) diye entry nite paro.",
                 "zone_low": round(min(ema9, ema21), 2),
                 "zone_high": round(max(ema9, ema21), 2),
             }
         else:
             return {
                 "status": "WAIT PULLBACK",
-                "badge": "🟡 WAIT FOR DIP",
-                "reason": f"Trend Bullish, kintu price EMA zone ({min(ema9, ema21)} - {max(ema9, ema21)}) theke ektu dure ache. Pullback dile risk chhoto hobe.",
+                "badge": "🟡 WAIT FOR CONFIRMATION",
+                "reason": f"Trend Bullish, kintu sob confirmation mile ni (Candle: {candle5}, RSI: {rsi5}, Vol: {vol5}x). Force entry nio na.",
                 "zone_low": round(min(ema9, ema21), 2),
                 "zone_high": round(max(ema9, ema21), 2),
             }
 
     elif all_bear:
-        if rsi5 <= 30 or rsi15 <= 25:
+        if candle5 == "GREEN" or rsi5 > 50:
             return {
-                "status": "OVEREXTENDED",
-                "badge": "🟠 DON'T CHASE (OVERSOLD)",
-                "reason": f"Price onekta niche pore geche (5M RSI: {rsi5}, 15M RSI: {rsi15}). Ekhon SELL na kore bounce/pullback-er wait koro.",
+                "status": "FALLING",
+                "badge": "🟠 DON'T SELL (GREEN BOUNCE)",
+                "reason": f"Trend Bearish holeo 5M candle {candle5} ar RSI {rsi5}. Ekta strong RED candle close hobar wait koro.",
                 "zone_low": round(min(ema9, ema21), 2),
                 "zone_high": round(max(ema9, ema21), 2),
             }
-        elif dist_ema21_pct <= 0.35 and 35 <= rsi5 <= 55:
+        elif rsi5 <= 30 or rsi15 <= 25:
+            return {
+                "status": "OVEREXTENDED",
+                "badge": "🟠 DON'T CHASE (OVERSOLD)",
+                "reason": f"Price onekta niche pore geche (5M RSI: {rsi5}, 15M RSI: {rsi15}). Bounce-er wait koro.",
+                "zone_low": round(min(ema9, ema21), 2),
+                "zone_high": round(max(ema9, ema21), 2),
+            }
+        elif dist_ema21_pct <= 0.35 and candle5 == "RED" and 35 <= rsi5 <= 50 and vol5 >= 0.8:
             return {
                 "status": "PULLBACK READY",
-                "badge": "🔴 SAFE PULLBACK ZONE (SELL)",
-                "reason": f"Trend Bearish ar price EMA 9/21-er kache bounce koreche (5M RSI: {rsi5}). Red confirmation candle dekhle 10-pt SL diye entry nite paro.",
+                "badge": "🔴 CONFIRMED PULLBACK SELL",
+                "reason": f"5M Red candle confirmed + RSI {rsi5} + Vol {vol5}x + EMA 9/21 rejection! Fixed 10-pt SL (upore) diye entry nite paro.",
                 "zone_low": round(min(ema9, ema21), 2),
                 "zone_high": round(max(ema9, ema21), 2),
             }
         else:
             return {
                 "status": "WAIT PULLBACK",
-                "badge": "🟡 WAIT FOR BOUNCE",
-                "reason": f"Trend Bearish, kintu price EMA zone ({min(ema9, ema21)} - {max(ema9, ema21)}) theke ektu dure ache.",
+                "badge": "🟡 WAIT FOR CONFIRMATION",
+                "reason": f"Trend Bearish, kintu sob confirmation mile ni (Candle: {candle5}, RSI: {rsi5}, Vol: {vol5}x).",
                 "zone_low": round(min(ema9, ema21), 2),
                 "zone_high": round(max(ema9, ema21), 2),
             }
