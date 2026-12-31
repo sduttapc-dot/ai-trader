@@ -464,4 +464,4 @@ def fetch_mtf_bundle(smart_api, asset_name):
     smc = detect_smart_money(df_5m, df_15m, oi_data)
     pullback = evaluate_pullback(m5, m15, h1, sr, oi_data, smc)
 
-    return {"label": label, "m5": 
+    return {"label": label, "m5": m5, "m15": m15, "h1": h1, "sr": sr, "oi": oi_data, "smc": smc, "pullback": pullback}
