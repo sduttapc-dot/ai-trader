@@ -1,5 +1,6 @@
-# v6 - Smart Money (Institutional) Entry/Exit Footprint + Price Action + OI + Falling Knife Guard
+# v6.1 - Smart Money (Institutional) + Price Action + OI + Falling Knife Guard + Auto-Retry & Rate Limit Fix
 import os
+import time
 import requests
 import pyotp
 import pandas as pd
@@ -73,7 +74,7 @@ def get_mcx_front_month_token(symbol_name="CRUDEOILM"):
     return candidates[0][1], candidates[0][2]
 
 
-def get_candles(smart_api, exchange, token, interval, days=5):
+def get_candles(smart_api, exchange, token, interval, days=5, retries=2):
     if not smart_api or not token:
         return pd.DataFrame()
 
@@ -88,22 +89,26 @@ def get_candles(smart_api, exchange, token, interval, days=5):
         "todate": to_date.strftime("%Y-%m-%d %H:%M"),
     }
 
-    try:
-        res = smart_api.getCandleData(params)
-        if not res or not res.get("status") or not res.get("data"):
-            return pd.DataFrame()
+    for attempt in range(retries + 1):
+        try:
+            res = smart_api.getCandleData(params)
+            if res and res.get("status") and res.get("data"):
+                df = pd.DataFrame(
+                    res["data"],
+                    columns=["timestamp", "Open", "High", "Low", "Close", "Volume"]
+                )
+                df["timestamp"] = pd.to_datetime(df["timestamp"])
+                for col in ["Open", "High", "Low", "Close", "Volume"]:
+                    df[col] = pd.to_numeric(df[col], errors="coerce")
+                df.dropna(inplace=True)
+                if not df.empty:
+                    return df
+        except Exception:
+            pass
+        if attempt < retries:
+            time.sleep(0.8)
 
-        df = pd.DataFrame(
-            res["data"],
-            columns=["timestamp", "Open", "High", "Low", "Close", "Volume"]
-        )
-        df["timestamp"] = pd.to_datetime(df["timestamp"])
-        for col in ["Open", "High", "Low", "Close", "Volume"]:
-            df[col] = pd.to_numeric(df[col], errors="coerce")
-        df.dropna(inplace=True)
-        return df
-    except Exception:
-        return pd.DataFrame()
+    return pd.DataFrame()
 
 
 def detect_smart_money(df_5m, df_15m, oi_data):
@@ -116,10 +121,11 @@ def detect_smart_money(df_5m, df_15m, oi_data):
         "ob_high": 0.0,
         "vol_spike": 1.0,
     }
-    if df_5m is None or len(df_5m) < 25:
+    base_df = df_5m if (df_5m is not None and len(df_5m) >= 25) else df_15m
+    if base_df is None or len(base_df) < 25:
         return out
 
-    recent = df_5m.tail(22).reset_index(drop=True)
+    recent = base_df.tail(22).reset_index(drop=True)
     curr = recent.iloc[-1]
     prev_window = recent.iloc[:-1]
 
@@ -137,7 +143,6 @@ def detect_smart_money(df_5m, df_15m, oi_data):
     c_close = float(curr["Close"])
     body = abs(c_close - c_open)
 
-    # Order Block (Last strong volume candle)
     ob_candidates = prev_window[prev_window["Volume"] >= avg_vol * 1.6]
     if not ob_candidates.empty:
         last_ob = ob_candidates.iloc[-1]
@@ -147,21 +152,18 @@ def detect_smart_money(df_5m, df_15m, oi_data):
         out["ob_low"] = round(float(prev_window["Low"].tail(5).min()), 2)
         out["ob_high"] = round(float(prev_window["High"].tail(5).max()), 2)
 
-    # 1. Liquidity Sweep (Stop-Loss Hunt) — Bullish
     if c_low < prev_low and c_close > prev_low and c_close >= c_open:
         out["signal"] = "BULLISH LIQUIDITY SWEEP (SL HUNT)"
         out["bias"] = "BULLISH"
         out["alert"] = f"Retail buyer-der SL kete (niche {prev_low} break kore) Smart Money abar upore tene tuleche! Vol: {vol_ratio:.2f}x."
         return out
 
-    # 2. Liquidity Sweep (Stop-Loss Hunt) — Bearish
     if c_high > prev_high and c_close < prev_high and c_close <= c_open:
         out["signal"] = "BEARISH LIQUIDITY SWEEP (SL HUNT)"
         out["bias"] = "BEARISH"
         out["alert"] = f"Upore {prev_high} break kore retail seller-der trap kore Smart Money niche namalo! Vol: {vol_ratio:.2f}x."
         return out
 
-    # 3. Institutional Volume Spike Breakout (Entry)
     if vol_ratio >= 1.8 and body > 0:
         if c_close > c_open and c_close >= prev_high * 0.999:
             out["signal"] = "SMART MONEY BUY ENTRY (VOL SPIKE)"
@@ -174,7 +176,6 @@ def detect_smart_money(df_5m, df_15m, oi_data):
             out["alert"] = f"Big Player aggressive selling! Normal volume-er {vol_ratio:.2f}x diye breakdown."
             return out
 
-    # 4. Distribution / Profit Booking Alert (Exit)
     if oi_data.get("available"):
         pcr = oi_data.get("pcr", 1.0)
         if c_close >= prev_high * 0.998 and pcr <= 0.8 and vol_ratio >= 1.3:
@@ -396,8 +397,10 @@ def calculate_support_resistance(df_15m):
 
 
 def evaluate_pullback(m5, m15, h1, sr, oi_data, smc):
-    price = m5["price"]
-    ema9, ema21 = m5["ema9"], m5["ema21"]
+    # Safe fallback if 5M is missing
+    base = m5 if (m5["price"] > 0 and m5["ema21"] > 0) else m15
+    price = base["price"]
+    ema9, ema21 = base["ema9"], base["ema21"]
     rsi5, rsi15 = m5["rsi"], m15["rsi"]
     candle5, vol5 = m5["last_candle"], m5["vol_ratio"]
     pa_bias = m5["pa"]["bias"]
@@ -452,15 +455,21 @@ def fetch_mtf_bundle(smart_api, asset_name):
     else:
         token, exchange, label = "99919000", "BSE", "SENSEX"
 
-    df_5m = get_candles(smart_api, exchange, token, "FIVE_MINUTE", days=3)
-    df_15m = get_candles(smart_api, exchange, token, "FIFTEEN_MINUTE", days=5)
+    # Rate-limit safe sequential fetch with small pauses
+    df_5m = get_candles(smart_api, exchange, token, "FIVE_MINUTE", days=5)
+    time.sleep(0.5)
+    df_15m = get_candles(smart_api, exchange, token, "FIFTEEN_MINUTE", days=7)
+    time.sleep(0.5)
     df_1h = get_candles(smart_api, exchange, token, "ONE_HOUR", days=15)
 
     m5 = analyze_timeframe(df_5m)
     m15 = analyze_timeframe(df_15m)
     h1 = analyze_timeframe(df_1h)
     sr = calculate_support_resistance(df_15m)
-    oi_data = fetch_option_chain_oi(smart_api, asset_name, m5["price"])
+
+    spot_price = m5["price"] if m5["price"] > 0 else (m15["price"] if m15["price"] > 0 else h1["price"])
+    time.sleep(0.5)
+    oi_data = fetch_option_chain_oi(smart_api, asset_name, spot_price)
     smc = detect_smart_money(df_5m, df_15m, oi_data)
     pullback = evaluate_pullback(m5, m15, h1, sr, oi_data, smc)
 
