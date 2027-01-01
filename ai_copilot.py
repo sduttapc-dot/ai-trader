@@ -83,7 +83,7 @@ with st.sidebar:
 if smart_api is None:
     st.stop()
 
-st.title("Auto Live MTF AI Trading Co-Pilot (v7)")
+st.title("Auto Live MTF AI Trading Co-Pilot (v7.1)")
 st.caption("MTF • Smart Money • Price Action • Option Chain OI • বাংলা মার্কেট নিউজ • Trade Journal")
 
 with st.spinner("Live MTF, Smart Money, OI & বাংলা নিউজ load hochhe..."):
@@ -91,13 +91,18 @@ with st.spinner("Live MTF, Smart Money, OI & বাংলা নিউজ load h
     news_data = get_cached_news(selected_asset)
 
 # ---- TOP HIGH-IMPACT NEWS ALERT BANNER ----
-if news_data["ok"] and news_data["high_impact_count"] >= 2:
+if isinstance(news_data, dict) and news_data.get("ok") and news_data.get("high_impact_count", 0) >= 2:
     st.error(
         f"🚨 **NEWS VOLATILITY ALERT ({news_data['high_impact_count']} High-Impact News):** "
         f"{news_data['summary']} বিস্তারিত দেখতে **'📰 বাংলা নিউজ ও ইম্প্যাক্ট'** ট্যাব খোলো।"
     )
-elif news_data["ok"] and news_data["bias"] in ("BULLISH", "BEARISH"):
+elif isinstance(news_data, dict) and news_data.get("ok") and news_data.get("bias") in ("BULLISH", "BEARISH"):
     st.warning(f"📰 **News Bias: {news_data['bias']}** — {news_data['summary']}")
+
+# ---- SAFETY CHECK AGAINST EMPTY/BAD CACHE ----
+if not isinstance(data, dict) or not isinstance(data.get("m5"), dict):
+    st.warning("Market data ei muhurte load hoyni. Ektu por **'🔄 Refresh All Data & News'** button-e click koro.")
+    st.stop()
 
 # ---- MAIN TABS ----
 tab_live, tab_smc, tab_news, tab_journal = st.tabs([
@@ -109,10 +114,10 @@ tab_live, tab_smc, tab_news, tab_journal = st.tabs([
 
 with tab_live:
     score = 50 + sum(
-        w if data[k]["trend"] == "BULLISH" else (-w if data[k]["trend"] == "BEARISH" else 0)
+        w if data.get(k, {}).get("trend") == "BULLISH" else (-w if data.get(k, {}).get("trend") == "BEARISH" else 0)
         for k, w in [("m5", 20), ("m15", 15), ("h1", 15)]
     )
-    st.subheader(f"📊 Multi-Timeframe Live Status — {data['label']}")
+    st.subheader(f"📊 Multi-Timeframe Live Status — {data.get('label', selected_asset)}")
     c1, c2, c3 = st.columns(3)
     for col, title, info in [
         (c1, "5 Min Trend", data["m5"]),
@@ -205,7 +210,7 @@ with tab_smc:
 
 with tab_news:
     st.subheader(f"📰 লাইভ বাংলা মার্কেট নিউজ ও ইম্প্যাক্ট — {selected_asset}")
-    if news_data["ok"] and news_data["items"]:
+    if isinstance(news_data, dict) and news_data.get("ok") and news_data.get("items"):
         n1, n2, n3 = st.columns(3)
         n1.metric("Overall News Bias", news_data["bias"])
         n2.metric("High-Impact News", news_data["high_impact_count"])
@@ -221,7 +226,7 @@ with tab_news:
                 st.caption(f"🕒 {item['pub_date']}")
             st.markdown("---")
     else:
-        st.warning(news_data["summary"])
+        st.warning(news_data.get("summary", "নিউজ লোড হয়নি।") if isinstance(news_data, dict) else "নিউজ লোড হয়নি।")
 
 with tab_journal:
     st.subheader("📓 Add Trade Note & Lesson")
@@ -278,4 +283,3 @@ with tab_journal:
             file_name="subhajit_trade_journal.csv",
             mime="text/csv",
         )
-        
