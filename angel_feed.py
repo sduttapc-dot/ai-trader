@@ -535,3 +535,28 @@ def fetch_mtf_bundle(smart_api, asset_name):
     time.sleep(0.5)
     df_15m = get_candles(smart_api, exchange, token, "FIFTEEN_MINUTE", days=7)
     time.sleep(0.5)
+df_1h = get_candles(smart_api, exchange, token, "ONE_HOUR", days=15)
+
+    m5 = analyze_timeframe(df_5m)
+    m15 = analyze_timeframe(df_15m)
+    h1 = analyze_timeframe(df_1h)
+
+    sr_df = df_15m if (df_15m is not None and len(df_15m) >= 20) else (df_1h if (df_1h is not None and len(df_1h) >= 20) else df_5m)
+    sr = calculate_support_resistance(sr_df)
+
+    spot_price = m5["price"] if m5["price"] > 0 else (m15["price"] if m15["price"] > 0 else h1["price"])
+    time.sleep(0.5)
+    oi_data = fetch_option_chain_oi(smart_api, asset_name, spot_price)
+    smc = detect_smart_money(df_5m, df_15m, oi_data)
+    pullback = evaluate_pullback(m5, m15, h1, sr, oi_data, smc)
+
+    return {
+        "label": label,
+        "m5": m5,
+        "m15": m15,
+        "h1": h1,
+        "sr": sr,
+        "oi": oi_data,
+        "smc": smc,
+        "pullback": pullback,
+    }
