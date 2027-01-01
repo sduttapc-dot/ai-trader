@@ -535,7 +535,7 @@ def fetch_mtf_bundle(smart_api, asset_name):
     time.sleep(0.5)
     df_15m = get_candles(smart_api, exchange, token, "FIFTEEN_MINUTE", days=7)
     time.sleep(0.5)
-df_1h = get_candles(smart_api, exchange, token, "ONE_HOUR", days=15)
+    df_1h = get_candles(smart_api, exchange, token, "ONE_HOUR", days=15)
 
     m5 = analyze_timeframe(df_5m)
     m15 = analyze_timeframe(df_15m)
