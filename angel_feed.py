@@ -95,7 +95,7 @@ def get_candles(smart_api, exchange, token, interval, days=5, retries=2):
             if res and res.get("status") and res.get("data"):
                 df = pd.DataFrame(
                     res["data"],
-                    columns=["timestamp", "Open", "High", "Low", "Close", "Volume"]
+                    columns=["timestamp", "Open", "High", "Low", "Close", "Volume"],
                 )
                 df["timestamp"] = pd.to_datetime(df["timestamp"])
                 for col in ["Open", "High", "Low", "Close", "Volume"]:
@@ -112,7 +112,6 @@ def get_candles(smart_api, exchange, token, interval, days=5, retries=2):
 
 
 def detect_smart_money(df_5m, df_15m, oi_data):
-    """Smart Money / Big Player (FII/DII/Operators) er Entry, SL Hunt ar Exit trace kore."""
     out = {
         "signal": "NEUTRAL / NO FOOTPRINT",
         "bias": "NEUTRAL",
@@ -126,4 +125,69 @@ def detect_smart_money(df_5m, df_15m, oi_data):
         return out
 
     recent = base_df.tail(22).reset_index(drop=True)
-    curr
+    curr = recent.iloc[-1]
+    prev_window = recent.iloc[:-1]
+
+    avg_vol = prev_window["Volume"].replace(0, 1).mean()
+    curr_vol = float(curr["Volume"])
+    vol_ratio = curr_vol / avg_vol if avg_vol > 0 else 1.0
+    out["vol_spike"] = round(vol_ratio, 2)
+
+    prev_high = float(prev_window["High"].max())
+    prev_low = float(prev_window["Low"].min())
+
+    c_open = float(curr["Open"])
+    c_high = float(curr["High"])
+    c_low = float(curr["Low"])
+    c_close = float(curr["Close"])
+    body = abs(c_close - c_open)
+
+    ob_candidates = prev_window[prev_window["Volume"] >= avg_vol * 1.6]
+    if not ob_candidates.empty:
+        last_ob = ob_candidates.iloc[-1]
+        out["ob_low"] = round(float(last_ob["Low"]), 2)
+        out["ob_high"] = round(float(last_ob["High"]), 2)
+    else:
+        out["ob_low"] = round(float(prev_window["Low"].tail(5).min()), 2)
+        out["ob_high"] = round(float(prev_window["High"].tail(5).max()), 2)
+
+    if c_low < prev_low and c_close > prev_low and c_close >= c_open:
+        out["signal"] = "BULLISH LIQUIDITY SWEEP (SL HUNT)"
+        out["bias"] = "BULLISH"
+        out["alert"] = f"Retail buyer-der SL kete (niche {prev_low} break kore) Smart Money abar upore tene tuleche! Vol: {vol_ratio:.2f}x."
+        return out
+
+    if c_high > prev_high and c_close < prev_high and c_close <= c_open:
+        out["signal"] = "BEARISH LIQUIDITY SWEEP (SL HUNT)"
+        out["bias"] = "BEARISH"
+        out["alert"] = f"Upore {prev_high} break kore retail seller-der trap kore Smart Money niche namalo! Vol: {vol_ratio:.2f}x."
+        return out
+
+    if vol_ratio >= 1.8 and body > 0:
+        if c_close > c_open and c_close >= prev_high * 0.999:
+            out["signal"] = "SMART MONEY BUY ENTRY (VOL SPIKE)"
+            out["bias"] = "BULLISH"
+            out["alert"] = f"Big Player aggressive buying! Normal volume-er {vol_ratio:.2f}x diye breakout."
+            return out
+        elif c_close < c_open and c_close <= prev_low * 1.001:
+            out["signal"] = "SMART MONEY SELL ENTRY (VOL SPIKE)"
+            out["bias"] = "BEARISH"
+            out["alert"] = f"Big Player aggressive selling! Normal volume-er {vol_ratio:.2f}x diye breakdown."
+            return out
+
+    if oi_data.get("available"):
+        pcr = oi_data.get("pcr", 1.0)
+        if c_close >= prev_high * 0.998 and pcr <= 0.8 and vol_ratio >= 1.3:
+            out["signal"] = "SMART MONEY EXIT / DISTRIBUTION"
+            out["bias"] = "BEARISH"
+            out["alert"] = f"High price-e boro volume ({vol_ratio:.2f}x) kintu Call Writers heavy (PCR {pcr})—profit booking/reversal hote pare!"
+            return out
+
+    return out
+
+
+def detect_price_action(df):
+    if df is None or len(df) < 3:
+        return {"pattern": "NO DATA", "bias": "NEUTRAL", "note": "Price action data nei."}
+
+    c, p = df.iloc[-1], df.iloc[-2
