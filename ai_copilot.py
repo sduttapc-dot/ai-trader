@@ -96,6 +96,8 @@ with st.sidebar:
 
     if st.button("🔄 Refresh All Data & News", use_container_width=True):
         st.cache_data.clear()
+        st.cache_resource.clear()
+        st.rerun()
 
     if st.button("🔔 Test Phone Alarm (ntfy)", use_container_width=True):
         ok = send_phone_alarm(
