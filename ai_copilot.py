@@ -20,7 +20,7 @@ st_autorefresh(interval=60 * 1000, key="auto_refresh")
 # ---- NTFY PHONE ALARM CONFIG ----
 NTFY_TOPIC = "subhajit_trade_alarm_2027"
 
-def send_phone_alarm(title, message, priority="urgent"):
+def send_phone_alarm(title, message, priority="urgent", tags="rotating_light,chart_with_upwards_trend"):
     try:
         res = requests.post(
             f"https://ntfy.sh/{NTFY_TOPIC}",
@@ -28,13 +28,54 @@ def send_phone_alarm(title, message, priority="urgent"):
             headers={
                 "Title": title,
                 "Priority": priority,
-                "Tags": "rotating_light,chart_with_upwards_trend",
+                "Tags": tags,
             },
             timeout=5,
         )
         return res.status_code == 200
     except Exception:
         return False
+
+def get_trade_plan(asset_name, spot_price, pb_badge):
+    if spot_price <= 0:
+        return None
+    if "CRUDEOILM" in asset_name:
+        step = 50
+    elif "NATURALGAS" in asset_name:
+        step = 5
+    elif "NIFTY 50" in asset_name:
+        step = 50
+    else:  # BANK NIFTY, SENSEX
+        step = 100
+
+    atm_strike = int(round(spot_price / step) * step)
+    is_buy = "BUY" in pb_badge
+    is_sell = "SELL" in pb_badge
+
+    if is_buy:
+        opt_type = "CE"
+        sl_spot = round(spot_price - 10, 2)
+        target_spot = round(spot_price + 20, 2)
+    elif is_sell:
+        opt_type = "PE"
+        sl_spot = round(spot_price + 10, 2)
+        target_spot = round(spot_price - 20, 2)
+    else:
+        return {
+            "strike": f"{atm_strike} (CE/PE)",
+            "side": "WAIT",
+            "entry": round(spot_price, 2),
+            "sl": "10 Pts (Option)",
+            "target": "20 Pts (1:2 RR)",
+        }
+
+    return {
+        "strike": f"{atm_strike} {opt_type}",
+        "side": "BUY" if is_buy else "SELL",
+        "entry": round(spot_price, 2),
+        "sl": f"10 Pts (Spot ~₹{sl_spot})",
+        "target": f"20 Pts (Spot ~₹{target_spot})",
+    }
 
 if "last_alert_key" not in st.session_state:
     st.session_state["last_alert_key"] = ""
@@ -103,6 +144,8 @@ with st.sidebar:
         ok = send_phone_alarm(
             "TEST: AI Trading Co-Pilot",
             "Tomar phone-er sathe ntfy alarm safolbhabe connect hoyeche! ✅",
+            priority="urgent",
+            tags="rotating_light,white_check_mark",
         )
         if ok:
             st.success("Phone-e test alarm geche!")
@@ -118,8 +161,8 @@ with st.sidebar:
 if smart_api is None:
     st.stop()
 
-st.title("Auto Live MTF AI Trading Co-Pilot (v7.2)")
-st.caption("Auto-Read (60s) • ntfy Phone Alarm • MACD • Smart Money • PA • Option Chain OI • বাংলা মার্কেট নিউজ")
+st.title("Auto Live MTF AI Trading Co-Pilot (v7.3)")
+st.caption("Auto-Read (60s) • 2-Step ntfy Alarm • Auto Strike/SL/Target • MACD • Smart Money • PA • Option Chain OI • বাংলা নিউজ")
 
 with st.spinner("Live MTF, Smart Money, OI & বাংলা নিউজ load hochhe..."):
     data = get_cached_mtf(smart_api, selected_asset)
@@ -139,30 +182,45 @@ if not isinstance(data, dict) or not isinstance(data.get("m5"), dict):
     st.warning("Market data ei muhurte load hoyni. Ektu por **'🔄 Refresh All Data & News'** button-e click koro.")
     st.stop()
 
-# ---- AUTO PHONE ALARM TRIGGER (BE READY & CONFIRMED ENTRY) ----
+# ---- AUTO TRADE PLAN & 2-STEP PHONE ALARM TRIGGER ----
 pb = data.get("pullback", {})
 pb_badge = pb.get("badge", "")
 pb_reason = pb.get("reason", "")
 current_price = data.get("m5", {}).get("price", 0.0)
+trade_plan = get_trade_plan(selected_asset, current_price, pb_badge)
 
-is_actionable = (
-    "EARLY BUY ALERT" in pb_badge
-    or "EARLY SELL ALERT" in pb_badge
-    or "CONFIRMED PULLBACK BUY" in pb_badge
-    or "CONFIRMED PULLBACK SELL" in pb_badge
-)
+is_early = ("EARLY BUY ALERT" in pb_badge) or ("EARLY SELL ALERT" in pb_badge)
+is_confirmed = ("CONFIRMED PULLBACK BUY" in pb_badge) or ("CONFIRMED PULLBACK SELL" in pb_badge)
 
-if is_actionable:
+if (is_early or is_confirmed) and trade_plan:
     alert_key = f"{selected_asset}|{pb_badge}"
     if st.session_state["last_alert_key"] != alert_key:
+        if is_confirmed:
+            prio = "urgent"
+            tags = "rotating_light,rocket"
+            prefix = "🔥 CONFIRMED ENTRY"
+        else:
+            prio = "high"
+            tags = "warning,eyes"
+            prefix = "⚡ BE READY"
+
+        alarm_msg = (
+            f"Strike: {trade_plan['strike']} ({trade_plan['side']})\n"
+            f"Entry (Spot): ₹{trade_plan['entry']}\n"
+            f"SL: {trade_plan['sl']}\n"
+            f"Target: {trade_plan['target']}\n"
+            f"Reason: {pb_reason}\n"
+            f"Time: {datetime.now().strftime('%H:%M:%S')}"
+        )
         ok = send_phone_alarm(
-            f"{selected_asset} | {pb_badge}",
-            f"Price: ₹{current_price}\nReason: {pb_reason}\nTime: {datetime.now().strftime('%H:%M:%S')}",
-            priority="urgent",
+            f"{prefix} | {selected_asset}",
+            alarm_msg,
+            priority=prio,
+            tags=tags,
         )
         if ok:
             st.session_state["last_alert_key"] = alert_key
-            st.toast(f"📲 ফোনে অ্যালার্ম পাঠানো হয়েছে: {pb_badge}", icon="🔔")
+            st.toast(f"📲 ফোনে অ্যালার্ম গেছে ({prio.upper()}): {trade_plan['strike']}", icon="🔔")
 else:
     st.session_state["last_alert_key"] = ""
 
@@ -235,6 +293,14 @@ with tab_live:
         p1.metric("Current Price", f"₹{data['m5']['price']}")
         p2.metric("Ideal Zone Low", f"₹{pb['zone_low']}")
         p3.metric("Ideal Zone High", f"₹{pb['zone_high']}")
+
+        if trade_plan:
+            st.markdown("#### 📌 Suggested Trade Plan (1:2 Risk-Reward)")
+            tp1, tp2, tp3, tp4 = st.columns(4)
+            tp1.metric("Strike (ATM)", trade_plan["strike"])
+            tp2.metric("Entry (Spot)", f"₹{trade_plan['entry']}")
+            tp3.metric("Stop Loss", trade_plan["sl"])
+            tp4.metric("Target", trade_plan["target"])
 
     st.divider()
     sr = data["sr"]
