@@ -1,4 +1,5 @@
 import os
+import requests
 from datetime import datetime
 import pandas as pd
 import streamlit as st
@@ -13,8 +14,30 @@ st.set_page_config(
     layout="wide",
 )
 
-# 3-minute auto-refresh (fast & light on Streamlit Cloud)
-st_autorefresh(interval=180 * 1000, key="auto_refresh")
+# 1-minute auto-refresh (Auto Reading Mode)
+st_autorefresh(interval=60 * 1000, key="auto_refresh")
+
+# ---- NTFY PHONE ALARM CONFIG ----
+NTFY_TOPIC = "subhajit_trade_alarm_2027"
+
+def send_phone_alarm(title, message, priority="urgent"):
+    try:
+        res = requests.post(
+            f"https://ntfy.sh/{NTFY_TOPIC}",
+            data=message.encode("utf-8"),
+            headers={
+                "Title": title,
+                "Priority": priority,
+                "Tags": "rotating_light,chart_with_upwards_trend",
+            },
+            timeout=5,
+        )
+        return res.status_code == 200
+    except Exception:
+        return False
+
+if "last_alert_key" not in st.session_state:
+    st.session_state["last_alert_key"] = ""
 
 JOURNAL_FILE = "trade_journal.csv"
 
@@ -74,6 +97,16 @@ with st.sidebar:
     if st.button("🔄 Refresh All Data & News", use_container_width=True):
         st.cache_data.clear()
 
+    if st.button("🔔 Test Phone Alarm (ntfy)", use_container_width=True):
+        ok = send_phone_alarm(
+            "TEST: AI Trading Co-Pilot",
+            "Tomar phone-er sathe ntfy alarm safolbhabe connect hoyeche! ✅",
+        )
+        if ok:
+            st.success("Phone-e test alarm geche!")
+        else:
+            st.error("ntfy send failed. Internet check koro.")
+
     st.divider()
     st.markdown("### 🛡️ Fixed 10-Point Risk Settings")
     capital = st.number_input("Total Capital (₹)", min_value=1000, value=15000, step=1000)
@@ -83,8 +116,8 @@ with st.sidebar:
 if smart_api is None:
     st.stop()
 
-st.title("Auto Live MTF AI Trading Co-Pilot (v7.1)")
-st.caption("MTF • Smart Money • Price Action • Option Chain OI • বাংলা মার্কেট নিউজ • Trade Journal")
+st.title("Auto Live MTF AI Trading Co-Pilot (v7.2)")
+st.caption("Auto-Read (60s) • ntfy Phone Alarm • MACD • Smart Money • PA • Option Chain OI • বাংলা মার্কেট নিউজ")
 
 with st.spinner("Live MTF, Smart Money, OI & বাংলা নিউজ load hochhe..."):
     data = get_cached_mtf(smart_api, selected_asset)
@@ -103,6 +136,33 @@ elif isinstance(news_data, dict) and news_data.get("ok") and news_data.get("bias
 if not isinstance(data, dict) or not isinstance(data.get("m5"), dict):
     st.warning("Market data ei muhurte load hoyni. Ektu por **'🔄 Refresh All Data & News'** button-e click koro.")
     st.stop()
+
+# ---- AUTO PHONE ALARM TRIGGER (BE READY & CONFIRMED ENTRY) ----
+pb = data.get("pullback", {})
+pb_badge = pb.get("badge", "")
+pb_reason = pb.get("reason", "")
+current_price = data.get("m5", {}).get("price", 0.0)
+
+is_actionable = (
+    "EARLY BUY ALERT" in pb_badge
+    or "EARLY SELL ALERT" in pb_badge
+    or "CONFIRMED PULLBACK BUY" in pb_badge
+    or "CONFIRMED PULLBACK SELL" in pb_badge
+)
+
+if is_actionable:
+    alert_key = f"{selected_asset}|{pb_badge}"
+    if st.session_state["last_alert_key"] != alert_key:
+        ok = send_phone_alarm(
+            f"{selected_asset} | {pb_badge}",
+            f"Price: ₹{current_price}\nReason: {pb_reason}\nTime: {datetime.now().strftime('%H:%M:%S')}",
+            priority="urgent",
+        )
+        if ok:
+            st.session_state["last_alert_key"] = alert_key
+            st.toast(f"📲 ফোনে অ্যালার্ম পাঠানো হয়েছে: {pb_badge}", icon="🔔")
+else:
+    st.session_state["last_alert_key"] = ""
 
 # ---- MAIN TABS ----
 tab_live, tab_smc, tab_news, tab_journal = st.tabs([
@@ -127,7 +187,10 @@ with tab_live:
         with col:
             st.markdown(f"**{title}**")
             st.markdown(f"## {info['color']} {info['trend']}")
-            st.caption(f"RSI: {info['rsi']} | Vol: {info['vol_ratio']}x | {info['pa']['pattern']}")
+            st.caption(
+                f"RSI: {info.get('rsi', 50.0)} | MACD: {info.get('macd_status', 'NEUTRAL')} ({info.get('macd', 0.0)}) | "
+                f"Vol: {info.get('vol_ratio', 1.0)}x | {info.get('pa', {}).get('pattern', 'NO DATA')}"
+            )
             st.write(f"Price: **₹{info['price']}** | VWAP: **₹{info['vwap']}**")
 
     st.divider()
@@ -157,7 +220,6 @@ with tab_live:
 
     with m2:
         st.subheader("🎯 Final Combined Alert")
-        pb = data["pullback"]
         if pb["status"] == "PULLBACK READY":
             st.success(f"**{pb['badge']}**\n\n{pb['reason']}")
         elif pb["status"] in ("FALLING", "TRAP WARNING"):
@@ -226,7 +288,7 @@ with tab_news:
                 st.caption(f"🕒 {item['pub_date']}")
             st.markdown("---")
     else:
-        st.warning(news_data.get("summary", "নিউজ লোড হয়নি।") if isinstance(news_data, dict) else "নিউজ লোড হয়নি।")
+        st.warning(news_data.get("summary", "নিউজ লোড হয়নি।") if isinstance(news_data, dict) else "নিউজ লোড হয়নি।")
 
 with tab_journal:
     st.subheader("📓 Add Trade Note & Lesson")
